@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Мозаика Юрий Чернышов</title>
+<style>
+  :root{--bg:#f4ede2;--card:#fffaf2;--ink:#3a2c22;--muted:#7d6a5a;--terra:#a94f2e;--olive:#5f6b45;--line:#e2d5c3}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+  h1,h2,h3{font-family:Georgia,"Times New Roman",serif;font-weight:600;line-height:1.2;margin:0}
+  .wrap{max-width:720px;margin:0 auto;padding:16px}
+  header{text-align:center;padding:12px 0 4px}
+  header h1{font-size:24px}
+  header p{margin:4px 0 0;color:var(--muted)}
+  .tiles{height:10px;margin:14px 0;border-radius:3px;background:repeating-linear-gradient(90deg,var(--terra) 0 12px,var(--bg) 12px 14px,#d99a5b 14px 24px,var(--bg) 24px 26px,var(--olive) 26px 40px,var(--bg) 40px 42px,#3f7280 42px 52px,var(--bg) 52px 54px)}
+  nav,.chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:14px}
+  button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:8px 16px;cursor:pointer;text-decoration:none;text-align:center;display:inline-block}
+  button.on{background:var(--ink);border-color:var(--ink);color:var(--card)}
+  .primary{background:var(--terra);border-color:var(--terra);color:#fff;border-radius:12px;padding:13px 18px;width:100%;display:block;margin-top:10px}
+  .danger{color:#a02020}
+  button:disabled{opacity:.5}
+  .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  @media(min-width:600px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;padding:0;text-align:left;display:flex;flex-direction:column}
+  .ph{aspect-ratio:1;width:100%;object-fit:cover;display:block;background:var(--line)}
+  .empty{background:conic-gradient(#c98a62 25%,#e6c9a0 0 50%,#8b9570 0 75%,#7ea0a8 0) 0 0/36px 36px;opacity:.6}
+  .card .info{padding:10px}
+  .card h3{font-size:15px;margin-bottom:4px}
+  .price{font-weight:700;color:var(--terra)}
+  .tag{font-size:12px;color:var(--olive);display:block}
+  .gallery{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;border-radius:14px}
+  .gallery>*{flex:0 0 100%;scroll-snap-align:center;aspect-ratio:1;object-fit:contain;width:100%;background:#e9dfce}
+  .hint{color:var(--muted);font-size:14px}
+  dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:14px 0}
+  dt{color:var(--muted)} dd{margin:0}
+  .pre{white-space:pre-wrap}
+  label{display:block;margin-top:12px;font-size:14px;color:var(--muted)}
+  input,textarea,select{font:inherit;width:100%;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);margin-top:4px}
+  textarea{min-height:96px;resize:vertical}
+  input[type=checkbox]{width:auto;margin-right:8px}
+  .row{display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px;margin-top:8px}
+  .row img,.row .thumb{width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none}
+  .row .grow{flex:1;min-width:0}
+  .thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .thumbs div{width:92px;text-align:center}
+  .thumbs img{width:92px;height:92px;object-fit:cover;border-radius:8px}
+  .thumbs button{padding:2px 10px;font-size:13px}
+  #toast{position:fixed;left:16px;right:16px;bottom:16px;max-width:600px;margin:auto;background:var(--ink);color:#fff;padding:12px 16px;border-radius:12px;display:none;z-index:9}
+</style>
+<script async src="https://telegram.org/js/telegram-web-app.js" onload="initTelegram()"></script>
+</head>
+<body>
+<div class="wrap" id="app"><p class="hint">Загружаем работы…</p></div>
+<div id="toast" role="status"></div>
+
+<script>
+"use strict";
+const app = document.getElementById("app");
+const isAdminUrl = new URLSearchParams(location.search).has("admin");
+let data = null, filter = "all", stack = [];
+const STATUS = {stock:"В наличии", order:"Под заказ", sold:"Продано, можно повторить"};
+
+function tg(){ const w = window.Telegram && window.Telegram.WebApp; return w && w.initData ? w : null; }
+function initTelegram(){
+  const w = tg(); if(!w) return;
+  w.ready(); w.expand();
+  try{ w.setHeaderColor("#f4ede2"); w.setBackgroundColor("#f4ede2"); }catch(e){}
+  w.BackButton.onClick(back);
+  syncBack();
+}
+function syncBack(){ const w = tg(); if(w) stack.length > 1 ? w.BackButton.show() : w.BackButton.hide(); }
+
+/* Построение элементов: текст всегда вставляется как текст, не как HTML */
+function el(tag, props, ...kids){
+  const n = document.createElement(tag);
+  for(const [k,v] of Object.entries(props || {})){
+    if(k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if(k in n) n[k] = v;
+    else n.setAttribute(k, v);
+  }
+  for(const c of kids.flat()) if(c !== null && c !== undefined && c !== false) n.append(c);
+  return n;
+}
+function toast(msg){
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.style.display = "block";
+  clearTimeout(t._timer); t._timer = setTimeout(()=>t.style.display="none", 4500);
+}
+
+/* Навигация */
+function go(view){ stack.push(view); render(); window.scrollTo(0,0); }
+function back(){ if(stack.length > 1){ stack.pop(); render(); } }
+function tab(view){ stack = [view]; render(); }
+function render(){
+  app.replaceChildren(...stack[stack.length-1]().filter(Boolean));
+  syncBack();
+}
+function backBtn(){ return tg() || stack.length < 2 ? null : el("button",{onclick:back},"← Назад"); }
+
+function money(it){ return it.price ? (it.from ? "от " : "") + Number(it.price).toLocaleString("ru-RU") + " ₽" : "Цена по запросу"; }
+const preview = {};   // только что загруженные фото, пока сайт не обновился
+const src = p => preview[p] || p;
+function photo(p, cls){
+  return p ? el("img",{className:cls, src:src(p), alt:"", loading:"lazy"}) : el("div",{className:cls+" empty"});
+}
+function header(active){
+  const s = data.settings;
+  return el("div",{},
+    el("header",{}, el("h1",{},s.name), el("p",{},s.tagline)),
+    el("div",{className:"tiles"}),
+    el("nav",{},
+      el("button",{className:active==="shop"?"on":"", onclick:()=>tab(shopView)},"Работы"),
+      el("button",{className:active==="about"?"on":"", onclick:()=>tab(aboutView)},"О мастере"),
+      isAdminUrl ? el("button",{onclick:()=>tab(adminView)},"Админка") : null));
+}
+
+/* Витрина */
+function shopView(){
+  const chips = el("div",{className:"chips"}, [["all","Все"],["stock","В наличии"],["order","Под заказ"]].map(([k,t]) =>
+    el("button",{className:filter===k?"on":"", onclick:()=>{filter=k; render();}}, t)));
+  const list = data.items.filter(i => filter==="all" || (filter==="stock" ? i.status==="stock" : i.status!=="stock"));
+  const grid = el("div",{className:"grid"}, list.map(it =>
+    el("button",{className:"card", onclick:()=>go(()=>itemView(it))},
+      photo(it.photos[0], "ph"),
+      el("div",{className:"info"}, el("h3",{},it.title), el("div",{className:"price"},money(it)), el("span",{className:"tag"},STATUS[it.status])))));
+  return [header("shop"), chips,
+    list.length ? grid : el("p",{className:"hint"},"В этом разделе пока нет работ."),
+    el("button",{className:"primary", onclick:()=>go(()=>orderView(null))},"Заказать панно по своему эскизу или фото")];
+}
+
+function itemView(it){
+  const facts = [["Размер",it.size],["Материалы",it.materials],["Вес",it.weight]].filter(f=>f[1]);
+  const pics = it.photos.length ? it.photos : [""];
+  return [backBtn(),
+    el("div",{className:"gallery"}, pics.map(p=>photo(p,"ph"))),
+    pics.length>1 ? el("p",{className:"hint"},"Фото: " + pics.length + ". Листайте вбок.") : null,
+    el("h2",{},it.title),
+    el("p",{}, el("span",{className:"price"},money(it)), el("span",{className:"tag"},STATUS[it.status])),
+    facts.length ? el("dl",{}, facts.map(([k,v])=>[el("dt",{},k), el("dd",{},v)])) : null,
+    el("p",{className:"pre"},it.description || ""),
+    el("button",{className:"primary", onclick:()=>go(()=>orderView(it))},
+      it.status==="stock" ? "Хочу это панно" : "Заказать такое же")];
+}
+
+/* Заявка: данные никуда не отправляются, из них составляется сообщение мастеру */
+function orderView(it){
+  const custom = !it, repeat = it && it.status !== "stock";
+  const fields = {};
+  const field = (key,label,tag="input",ph="") => {
+    fields[key] = [label, el(tag,{placeholder:ph, maxLength:400})];
+    return el("label",{},label,fields[key][1]);
+  };
+  const form = [];
+  if(custom) form.push(field("size","Желаемый размер","input","например, 80 × 60 см"),
+    field("place","Где будет висеть","input","гостиная, ванная, улица"),
+    field("budget","Примерный бюджет"), field("date","К какому сроку нужно"));
+  if(custom || repeat) form.push(field("comment","Пожелания","textarea","сюжет, цвета, материалы"));
+  else form.push(field("city","Город доставки"), field("comment","Комментарий","textarea"));
+
+  const compose = () => {
+    const lines = [custom ? "Здравствуйте! Хочу панно по своему эскизу или фото." :
+      `Здравствуйте! ${repeat ? "Хочу заказать такое же панно" : "Хочу купить панно"}: «${it.title}» (${money(it)}).`];
+    for(const [label,input] of Object.values(fields)) if(input.value.trim()) lines.push(label + ": " + input.value.trim());
+    return lines.join("\n");
+  };
+  const send = () => {
+    const user = data.settings.username;
+    if(!user) return toast("Мастер ещё не указал свой username в настройках.");
+    const url = "https://t.me/" + user + "?text=" + encodeURIComponent(compose());
+    const w = tg();
+    w ? w.openTelegramLink(url) : window.open(url, "_blank");
+  };
+  const copy = async () => {
+    try{ await navigator.clipboard.writeText(compose()); toast("Текст скопирован."); }
+    catch(e){ toast("Не удалось скопировать."); }
+  };
+  return [backBtn(), el("h2",{}, custom ? "Индивидуальный заказ" : it.title),
+    ...form,
+    custom ? el("p",{className:"hint"},"Фото или эскиз прикрепите в чате следующим сообщением.") : null,
+    el("button",{className:"primary", onclick:send},"Написать мастеру"),
+    el("p",{className:"hint"},"Откроется чат с готовым текстом. Проверьте его и нажмите «Отправить»."),
+    el("button",{onclick:copy},"Скопировать текст")];
+}
+
+function aboutView(){
+  const a = data.about;
+  return [header("about"),
+    a.photo ? photo(a.photo,"ph") : null,
+    el("p",{className:"pre"},a.text),
+    el("button",{className:"primary", onclick:()=>go(()=>orderView(null))},"Заказать панно")];
+}
+
+/* ===== Админка: пишет файлы в ваш репозиторий GitHub ===== */
+const store = {
+  get(k){ try{ return localStorage.getItem(k) || ""; }catch(e){ return ""; } },
+  set(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+};
+let gh = null;  // {owner, repo, token}
+
+async function api(path, options={}){
+  const res = await fetch(`https://api.github.com/repos/${gh.owner}/${gh.repo}/contents/${path}`, {
+    cache:"no-store", ...options,
+    headers:{Authorization:"Bearer " + gh.token, Accept:"application/vnd.github+json"}
+  });
+  if(!res.ok){
+    const why = {401:"Ключ неверный или просрочен.", 403:"У ключа нет права записи, или превышен лимит запросов.",
+      404:"Репозиторий или файл не найден. Проверьте имя и доступ ключа.", 409:"Файл изменился. Войдите в админку заново."}[res.status];
+    throw Object.assign(new Error(why || "Ошибка GitHub " + res.status), {status:res.status});
+  }
+  return res.json();
+}
+const toB64 = bytes => { let s=""; for(let i=0;i<bytes.length;i+=32768) s+=String.fromCharCode(...bytes.subarray(i,i+32768)); return btoa(s); };
+const fromB64 = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g,"")), c=>c.charCodeAt(0)));
+
+let catalogSha = null;
+async function login(){
+  const f = await api("catalog.json");
+  data = JSON.parse(fromB64(f.content)); catalogSha = f.sha;
+}
+/* Сохраняет копию каталога; data меняется только после успешной записи */
+async function publish(next, message){
+  const bytes = new TextEncoder().encode(JSON.stringify(next, null, 2));
+  const res = await api("catalog.json", {method:"PUT", body:JSON.stringify({message, content:toB64(bytes), sha:catalogSha})});
+  catalogSha = res.content.sha; data = next;
+}
+async function shrink(file){
+  const url = URL.createObjectURL(file);
+  try{
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = el("canvas",{width:Math.round(img.width*k), height:Math.round(img.height*k)});
+    c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+    return c.toDataURL("image/jpeg", .85);
+  }catch(e){ throw new Error("Не удалось прочитать «" + file.name + "». Сохраните фото в JPG или PNG."); }
+  finally{ URL.revokeObjectURL(url); }
+}
+async function upload(dataUrl){
+  const path = `images/${Date.now()}-${Math.random().toString(36).slice(2,7)}.jpg`;
+  await api(path, {method:"PUT", body:JSON.stringify({message:"Фото", content:dataUrl.split(",")[1]})});
+  preview[path] = dataUrl;
+  return path;
+}
+async function removeFiles(paths){
+  for(const p of paths){
+    if(!p.startsWith("images/")) continue;
+    try{ const f = await api(p); await api(p,{method:"DELETE", body:JSON.stringify({message:"Удалено фото", sha:f.sha})}); }
+    catch(e){ console.warn("Не удалось удалить", p, e); }
+  }
+}
+/* Блокирует кнопку на время работы и показывает ошибку */
+async function busy(button, job){
+  const label = button.textContent; button.disabled = true; button.textContent = "Подождите…";
+  try{ await job(); }
+  catch(e){ toast(e.message || "Что-то пошло не так."); }
+  finally{ button.disabled = false; button.textContent = label; }
+}
+const input = (label, value, props={}, tag="input") => {
+  const n = el(tag, props); n.value = value ?? "";
+  return [el("label",{},label,n), n];
+};
+const clone = () => JSON.parse(JSON.stringify(data));
+
+function adminView(){
+  if(!gh) return loginView();
+  const rows = data.items.map((it,i) => el("div",{className:"row"},
+    it.photos[0] ? el("img",{src:src(it.photos[0]), alt:""}) : el("div",{className:"thumb empty"}),
+    el("div",{className:"grow"}, el("b",{},it.title), el("span",{className:"tag"},money(it) + " · " + STATUS[it.status])),
+    el("button",{title:"Выше", disabled:i===0, onclick:e=>busy(e.target, async()=>{
+      const n = clone(); [n.items[i-1],n.items[i]] = [n.items[i],n.items[i-1]];
+      await publish(n,"Порядок работ"); render(); })},"↑"),
+    el("button",{onclick:()=>go(()=>editView(it.id))},"Изменить")));
+  return [header(""), el("h2",{},"Мои работы"),
+    el("button",{className:"primary", onclick:()=>go(()=>editView(null))},"+ Добавить работу"),
+    ...rows,
+    el("button",{className:"primary", onclick:()=>go(settingsView)},"Настройки и страница «О мастере»"),
+    el("p",{className:"hint"},"Покупатели увидят изменения примерно через 1–3 минуты после сохранения."),
+    el("button",{onclick:()=>{ store.set("gh_token",""); gh=null; render(); }},"Выйти и забыть ключ")];
+}
+
+function loginView(){
+  const host = location.hostname.endsWith(".github.io") ? location.hostname.split(".")[0] : "";
+  const [l1,owner] = input("Логин на GitHub", store.get("gh_owner") || host);
+  const [l2,repo] = input("Название репозитория", store.get("gh_repo") || (host ? location.pathname.split("/")[1] : ""));
+  const [l3,token] = input("Ключ доступа (token)", store.get("gh_token"), {type:"password", autocomplete:"off"});
+  return [header(""), el("h2",{},"Вход для мастера"), l1, l2, l3,
+    el("p",{className:"hint"},"Ключ сохраняется только на этом устройстве. Никому его не передавайте."),
+    el("button",{className:"primary", onclick:e=>busy(e.target, async()=>{
+      gh = {owner:owner.value.trim(), repo:repo.value.trim(), token:token.value.trim()};
+      try{ await login(); }catch(err){ gh=null; throw err; }
+      store.set("gh_owner",gh.owner); store.set("gh_repo",gh.repo); store.set("gh_token",gh.token);
+      render(); })},"Войти")];
+}
+
+/* Список фото с добавлением и удалением */
+function photoPicker(initial, single){
+  let list = initial.slice();
+  const thumbs = el("div",{className:"thumbs"});
+  const draw = () => thumbs.replaceChildren(...list.map((p,i) => el("div",{},
+    el("img",{src: p.startsWith("data:") ? p : src(p), alt:""}),
+    i>0 ? el("button",{title:"Сделать главным", onclick:()=>{ list.unshift(...list.splice(i,1)); draw(); }},"★") : null,
+    el("button",{className:"danger", title:"Убрать", onclick:()=>{ list.splice(i,1); draw(); }},"✕"))));
+  const file = el("input",{type:"file", accept:"image/*", multiple:!single, onchange:async e=>{
+    try{
+      for(const f of e.target.files){ const u = await shrink(f); single ? list = [u] : list.push(u); }
+    }catch(err){ toast(err.message); }
+    e.target.value = ""; draw();
+  }});
+  draw();
+  return {
+    node: el("div",{}, el("label",{}, single ? "Фото мастера" : "Фото (первое будет обложкой)", file), thumbs),
+    async save(){ for(let i=0;i<list.length;i++) if(list[i].startsWith("data:")) list[i] = await upload(list[i]); return list.slice(); }
+  };
+}
+
+function editView(id){
+  const old = data.items.find(i=>i.id===id);
+  const it = old || {id:"w"+Date.now(), title:"", price:"", from:false, status:"stock", size:"", materials:"", weight:"", description:"", photos:[]};
+  const picker = photoPicker(it.photos, false);
+  const [l1,title] = input("Название", it.title, {maxLength:80});
+  const [l2,price] = input("Цена, ₽ (пусто — «по запросу»)", it.price, {type:"number", min:0});
+  const from = el("input",{type:"checkbox", checked:it.from});
+  const status = el("select",{}, Object.entries(STATUS).map(([k,v])=>el("option",{value:k},v))); status.value = it.status;
+  const [l3,size] = input("Размер", it.size);
+  const [l4,materials] = input("Материалы", it.materials);
+  const [l5,weight] = input("Вес", it.weight);
+  const [l6,desc] = input("Описание", it.description, {}, "textarea");
+  return [backBtn(), el("h2",{}, old ? "Изменить работу" : "Новая работа"), picker.node, l1, l2,
+    el("label",{},from,"Показывать «цена от»"), el("label",{},"Наличие",status), l3, l4, l5, l6,
+    el("button",{className:"primary", onclick:e=>busy(e.target, async()=>{
+      if(!title.value.trim()) return toast("Напишите название.");
+      const item = {id:it.id, title:title.value.trim(), price:Number(price.value)||0, from:from.checked, status:status.value,
+        size:size.value.trim(), materials:materials.value.trim(), weight:weight.value.trim(), description:desc.value.trim(),
+        photos:await picker.save()};
+      const n = clone(), at = n.items.findIndex(x=>x.id===item.id);
+      at < 0 ? n.items.unshift(item) : n.items[at] = item;
+      await publish(n, "Работа: " + item.title);
+      await removeFiles(it.photos.filter(p=>!item.photos.includes(p)));
+      back(); toast("Сохранено."); })},"Сохранить"),
+    old ? el("button",{className:"danger", onclick:e=>{
+      if(e.target.dataset.sure !== "1"){ e.target.dataset.sure="1"; e.target.textContent="Нажмите ещё раз, чтобы удалить"; return; }
+      busy(e.target, async()=>{
+        const n = clone(); n.items = n.items.filter(x=>x.id!==it.id);
+        await publish(n, "Удалена работа");
+        await removeFiles(it.photos);
+        back(); toast("Удалено."); }); }},"Удалить работу") : null];
+}
+
+function settingsView(){
+  const s = data.settings, a = data.about;
+  const [l1,name] = input("Название магазина", s.name);
+  const [l2,tagline] = input("Подзаголовок", s.tagline);
+  const [l3,user] = input("Ваш username в Telegram (без @) — сюда пишут покупатели", s.username);
+  const [l4,about] = input("Текст «О мастере»", a.text, {}, "textarea"); about.style.minHeight = "220px";
+  const picker = photoPicker(a.photo ? [a.photo] : [], true);
+  return [backBtn(), el("h2",{},"Настройки"), l1, l2, l3, l4, picker.node,
+    el("button",{className:"primary", onclick:e=>busy(e.target, async()=>{
+      const username = user.value.trim().replace(/^(https?:\/\/)?t\.me\/|^@/,"");
+      if(username && !/^[A-Za-z0-9_]{4,32}$/.test(username)) return toast("Username: латинские буквы, цифры и _.");
+      const n = clone();
+      n.settings = {name:name.value.trim(), tagline:tagline.value.trim(), username};
+      n.about = {text:about.value.trim(), photo:(await picker.save())[0] || ""};
+      await publish(n,"Настройки");
+      if(a.photo && a.photo !== n.about.photo) await removeFiles([a.photo]);
+      back(); toast("Сохранено."); })},"Сохранить")];
+}
+
+(async function start(){
+  try{
+    const res = await fetch("catalog.json?t=" + Date.now());
+    if(!res.ok) throw new Error();
+    data = await res.json();
+    tab(isAdminUrl ? adminView : shopView);
+  }catch(e){
+    app.replaceChildren(el("p",{},"Не удалось загрузить каталог."), el("button",{onclick:()=>location.reload()},"Повторить"));
+  }
+})();
+</script>
+</body>
+</html>
